@@ -20,15 +20,23 @@ def client(monkeypatch):
     return TestClient(server._build_mcp().streamable_http_app(), base_url="https://mcp.test")
 
 
-@pytest.mark.parametrize("suffix", ["", "/mcp"])
-def test_login_server_is_named_exactly(client, suffix):
+@pytest.mark.parametrize(("suffix", "resource"), [("", "https://mcp.test/"), ("/mcp", "https://mcp.test/mcp")])
+def test_login_server_is_named_exactly(client, suffix, resource):
     reply = client.get(f"/.well-known/oauth-protected-resource{suffix}")
     assert reply.status_code == 200
     assert reply.json()["authorization_servers"] == ["https://login.test"]
-    assert reply.json()["resource"] == "https://mcp.test/"
+    assert reply.json()["resource"] == resource
+
+
+@pytest.mark.parametrize("suffix", ["", "/mcp"])
+def test_browser_preflight_is_answered(client, suffix):
+    headers = {"Origin": "https://chat.test", "Access-Control-Request-Method": "GET"}
+    reply = client.options(f"/.well-known/oauth-protected-resource{suffix}", headers=headers)
+    assert reply.status_code == 200
+    assert reply.headers["access-control-allow-origin"] == "*"
 
 
 def test_unsigned_request_points_to_the_document(client):
     reply = client.post("/mcp", json={})
     assert reply.status_code == 401
-    assert "https://mcp.test/.well-known/oauth-protected-resource" in reply.headers["www-authenticate"]
+    assert 'resource_metadata="https://mcp.test/.well-known/oauth-protected-resource"' in reply.headers["www-authenticate"]

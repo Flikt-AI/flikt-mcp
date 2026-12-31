@@ -96,9 +96,7 @@ def _accepted_audiences() -> list[str]:
 
 
 def _require_access_token(token: str) -> None:
-    """Refuse anything but an OAuth access token (RFC 9068 ``at+jwt``). The same
-    issuer also signs website session tokens, which were never granted to a
-    connector."""
+    """Accept only an OAuth access token (RFC 9068 ``at+jwt``)."""
     typ = str(jwt.get_unverified_header(token).get("typ") or "").lower()
     if typ.removeprefix("application/") != "at+jwt":
         raise InvalidTokenError("not an OAuth access token")

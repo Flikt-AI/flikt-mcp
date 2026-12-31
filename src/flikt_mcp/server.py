@@ -71,6 +71,7 @@ class _RemoteMCP(FastMCP):
     """
 
     def streamable_http_app(self) -> Starlette:
+        from mcp.server.auth.routes import cors_middleware
         from starlette.requests import Request
         from starlette.responses import JSONResponse, Response
         from starlette.routing import Route
@@ -79,23 +80,27 @@ class _RemoteMCP(FastMCP):
 
         app = super().streamable_http_app()
         settings = self.settings.auth
-        document = {
-            "resource": str(settings.resource_server_url),
-            "authorization_servers": [clerk_issuer()],
-            "scopes_supported": settings.required_scopes or [],
-            "bearer_methods_supported": ["header"],
-            "resource_name": "Flikt.AI",
-        }
+        root = str(settings.resource_server_url)
+        path = self.settings.streamable_http_path
 
-        async def metadata(request: Request) -> Response:
-            return JSONResponse(
-                document,
-                headers={"Cache-Control": "public, max-age=3600", "Access-Control-Allow-Origin": "*"},
-            )
+        def serve(resource: str):
+            document = {
+                "resource": resource,
+                "authorization_servers": [clerk_issuer()],
+                "scopes_supported": settings.required_scopes or [],
+                "bearer_methods_supported": ["header"],
+                "resource_name": "Flikt.AI",
+            }
 
+            async def metadata(request: Request) -> Response:
+                return JSONResponse(document, headers={"Cache-Control": "public, max-age=3600"})
+
+            return cors_middleware(metadata, ["GET", "OPTIONS"])
+
+        # Each address names the resource it was built from (RFC 9728 section 3.3).
         well_known = "/.well-known/oauth-protected-resource"
-        for path in (f"{well_known}{self.settings.streamable_http_path}", well_known):
-            app.router.routes.insert(0, Route(path, metadata, methods=["GET"]))
+        for address, resource in ((f"{well_known}{path}", root.rstrip("/") + path), (well_known, root)):
+            app.router.routes.insert(0, Route(address, serve(resource), methods=["GET", "OPTIONS"]))
         return app
 
 
@@ -392,8 +397,14 @@ async def save_rfis_pdf(project_id: str, save_path: str | None = None) -> str:
     home = Path.home().resolve()
     if path != home and home not in path.parents:
         return f"Refusing to write outside your home directory ({home}). Pick a save_path under it."
+    if path.suffix.lower() != ".pdf":
+        return "Pick a save_path that ends in .pdf."
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_bytes(pdf)
+    try:
+        with path.open("xb") as f:  # never replaces a file that is already there
+            f.write(pdf)
+    except FileExistsError:
+        return f"{path} already exists. Pick a different name."
     return f"Saved RFI package ({len(pdf):,} bytes) to {path}"
 
 
