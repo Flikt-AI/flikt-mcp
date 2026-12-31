@@ -280,11 +280,11 @@ class TestServerTools:
 
         class FakeClient:
             async def ask(self, project_id, question):
-                return {"question": question, "matched": True, "answer": {"n": 1}, "summary": "One.", "future": 1}
+                return {"question": question, "matched": True, "answer": {"conflict_count": 1}, "summary": "One.", "future": 1}
 
         monkeypatch.setattr(server, "_get_client", lambda: FakeClient())
         out = json.loads(await server.ask_project("p1", "how many?"))
-        assert out == {"question": "how many?", "matched": True, "answer": {"n": 1}, "summary": "One."}
+        assert out == {"question": "how many?", "matched": True, "answer": {"conflict_count": 1}, "summary": "One."}
 
     @pytest.mark.asyncio
     async def test_ask_project_rejects_overlong_question(self):

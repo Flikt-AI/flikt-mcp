@@ -247,7 +247,9 @@ async def list_conflicts(
     location, sheets, description, recommended action, cost impact). 'type'
     separates conflicts from items to confirm. Filter by severity
     ('critical'/'high'/'medium'/'low'), discipline, or ball_in_court role.
-    Returns at most max_results findings plus the project-level summary."""
+    Returns at most max_results findings plus the project-level summary. If
+    results_available is false there is no list to show: tell the user what
+    'notice' says, never that nothing was found."""
     async with _client_for_request() as client:
         data: Any = await client.list_conflicts(
             project_id,
@@ -256,7 +258,7 @@ async def list_conflicts(
             ball_in_court=ball_in_court,
         )
     out = customer_findings(data)
-    total = len(out["conflicts"])
+    total = len(out.get("conflicts", []))
     if total > max_results:
         out["conflicts"] = out["conflicts"][:max_results]
         out["note"] = (
