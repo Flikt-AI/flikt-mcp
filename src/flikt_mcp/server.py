@@ -25,13 +25,16 @@ import logging
 import os
 from contextlib import asynccontextmanager
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from mcp.server.fastmcp import FastMCP
 from mcp.types import Icon, ToolAnnotations
 
 from flikt_mcp.client import FliktApiError, FliktClient
 from flikt_mcp.fields import customer_answer, customer_findings
+
+if TYPE_CHECKING:
+    from starlette.applications import Starlette
 
 logger = logging.getLogger("flikt_mcp.server")
 
@@ -56,6 +59,49 @@ _ICONS = [
 ]
 
 _REMOTE = os.environ.get("FLIKT_MCP_REMOTE", "").lower() in ("1", "true", "yes")
+
+
+class _RemoteMCP(FastMCP):
+    """FastMCP that names its login server exactly as that server names itself.
+
+    The SDK turns the issuer into a URL object, which adds a trailing slash.
+    Clients that compare the two names character by character then refuse to
+    sign in, so this serves the same document with the issuer untouched, at
+    both addresses a client may look for it.
+    """
+
+    def streamable_http_app(self) -> Starlette:
+        from mcp.server.auth.routes import cors_middleware
+        from starlette.requests import Request
+        from starlette.responses import JSONResponse, Response
+        from starlette.routing import Route
+
+        from flikt_mcp.auth import clerk_issuer
+
+        app = super().streamable_http_app()
+        settings = self.settings.auth
+        root = str(settings.resource_server_url)
+        path = self.settings.streamable_http_path
+
+        def serve(resource: str):
+            document = {
+                "resource": resource,
+                "authorization_servers": [clerk_issuer()],
+                "scopes_supported": settings.required_scopes or [],
+                "bearer_methods_supported": ["header"],
+                "resource_name": "Flikt.AI",
+            }
+
+            async def metadata(request: Request) -> Response:
+                return JSONResponse(document, headers={"Cache-Control": "public, max-age=3600"})
+
+            return cors_middleware(metadata, ["GET", "OPTIONS"])
+
+        # Each address names the resource it was built from (RFC 9728 section 3.3).
+        well_known = "/.well-known/oauth-protected-resource"
+        for address, resource in ((f"{well_known}{path}", root.rstrip("/") + path), (well_known, root)):
+            app.router.routes.insert(0, Route(address, serve(resource), methods=["GET", "OPTIONS"]))
+        return app
 
 
 def _build_mcp() -> FastMCP:
@@ -113,7 +159,7 @@ def _build_mcp() -> FastMCP:
         allowed_hosts=allowed_hosts,
         allowed_origins=[resource_url, f"http://127.0.0.1:{port}", f"http://localhost:{port}"],
     )
-    return FastMCP(
+    return _RemoteMCP(
         "flikt",
         instructions=_INSTRUCTIONS,
         website_url=_WEBSITE_URL,
@@ -204,7 +250,8 @@ def _condense_project(p: dict) -> dict:
     annotations=ToolAnnotations(
         title="List Flikt projects",
         readOnlyHint=True,
-        openWorldHint=True,
+        destructiveHint=False,
+        openWorldHint=False,
     )
 )
 async def list_projects() -> str:
@@ -219,7 +266,8 @@ async def list_projects() -> str:
     annotations=ToolAnnotations(
         title="Get project summary",
         readOnlyHint=True,
-        openWorldHint=True,
+        destructiveHint=False,
+        openWorldHint=False,
     )
 )
 async def get_project(project_id: str) -> str:
@@ -233,7 +281,8 @@ async def get_project(project_id: str) -> str:
     annotations=ToolAnnotations(
         title="List coordination conflicts",
         readOnlyHint=True,
-        openWorldHint=True,
+        destructiveHint=False,
+        openWorldHint=False,
     )
 )
 async def list_conflicts(
@@ -272,7 +321,8 @@ async def list_conflicts(
     annotations=ToolAnnotations(
         title="Ask about a project's results",
         readOnlyHint=True,
-        openWorldHint=True,
+        destructiveHint=False,
+        openWorldHint=False,
     )
 )
 async def ask_project(project_id: str, question: str) -> str:
@@ -289,7 +339,8 @@ async def ask_project(project_id: str, question: str) -> str:
     annotations=ToolAnnotations(
         title="Check review status",
         readOnlyHint=True,
-        openWorldHint=True,
+        destructiveHint=False,
+        openWorldHint=False,
     )
 )
 async def check_review_status(project_id: str) -> str:
@@ -317,7 +368,7 @@ async def check_review_status(project_id: str) -> str:
         title="Export RFI package (PDF)",
         readOnlyHint=False,
         destructiveHint=False,
-        openWorldHint=True,
+        openWorldHint=False,
     )
 )
 async def save_rfis_pdf(project_id: str, save_path: str | None = None) -> str:
@@ -346,8 +397,14 @@ async def save_rfis_pdf(project_id: str, save_path: str | None = None) -> str:
     home = Path.home().resolve()
     if path != home and home not in path.parents:
         return f"Refusing to write outside your home directory ({home}). Pick a save_path under it."
+    if path.suffix.lower() != ".pdf":
+        return "Pick a save_path that ends in .pdf."
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_bytes(pdf)
+    try:
+        with path.open("xb") as f:  # never replaces a file that is already there
+            f.write(pdf)
+    except FileExistsError:
+        return f"{path} already exists. Pick a different name."
     return f"Saved RFI package ({len(pdf):,} bytes) to {path}"
 
 
@@ -357,7 +414,7 @@ async def save_rfis_pdf(project_id: str, save_path: str | None = None) -> str:
         readOnlyHint=False,
         destructiveHint=False,
         idempotentHint=False,
-        openWorldHint=True,
+        openWorldHint=False,
     )
 )
 async def run_review(project_id: str, submission_id: str | None = None) -> str:

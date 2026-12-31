@@ -227,9 +227,8 @@ class TestServerTools:
             ann = t.annotations
             assert ann is not None, f"{t.name}: missing annotations"
             assert ann.title, f"{t.name}: missing annotations.title"
-            assert (ann.readOnlyHint is not None) or (ann.destructiveHint is not None), (
-                f"{t.name}: needs readOnlyHint or destructiveHint"
-            )
+            for hint in ("readOnlyHint", "destructiveHint", "openWorldHint"):
+                assert getattr(ann, hint) is not None, f"{t.name}: needs an explicit {hint}"
 
     def test_read_tools_are_read_only(self):
         """The five browse/ask tools must declare readOnlyHint=True; the two
@@ -342,6 +341,23 @@ class TestServerTools:
         monkeypatch.setattr(server, "_get_client", lambda: FakeClient())
         out = await server.save_rfis_pdf("p1", "/etc/cron.d/evil")
         assert "Refusing to write outside" in out
+
+    @pytest.mark.asyncio
+    async def test_save_rfis_pdf_never_replaces_a_file(self, monkeypatch, tmp_path):
+        from flikt_mcp import server
+
+        class FakeClient:
+            async def download_bulk_rfis_pdf(self, project_id):
+                return b"%PDF-1.4 new"
+
+        monkeypatch.setattr(server, "_get_client", lambda: FakeClient())
+        monkeypatch.setattr(server.Path, "home", lambda: tmp_path)
+        target = tmp_path / "rfis.pdf"
+        assert "Saved" in await server.save_rfis_pdf("p1", str(target))
+        target.write_bytes(b"mine")
+        assert "already exists" in await server.save_rfis_pdf("p1", str(target))
+        assert target.read_bytes() == b"mine"
+        assert "ends in .pdf" in await server.save_rfis_pdf("p1", str(tmp_path / ".profile"))
 
     @pytest.mark.asyncio
     async def test_run_review_refuses_unready_submission(self, monkeypatch):

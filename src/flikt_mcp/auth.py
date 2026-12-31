@@ -86,6 +86,22 @@ def _get_jwk_client() -> PyJWKClient:
     return _jwk_client
 
 
+def _accepted_audiences() -> list[str]:
+    """The names a client may use for this server when it asks for a token:
+    the address we advertise, with or without its slash, or the MCP endpoint."""
+    base = os.environ.get("MCP_RESOURCE_URL", "").rstrip("/")
+    if not base:
+        raise InvalidTokenError("FLIKT_MCP_VERIFY_AUDIENCE is on but MCP_RESOURCE_URL is unset")
+    return [base, f"{base}/", f"{base}/mcp"]
+
+
+def _require_access_token(token: str) -> None:
+    """Accept only an OAuth access token (RFC 9068 ``at+jwt``)."""
+    typ = str(jwt.get_unverified_header(token).get("typ") or "").lower()
+    if typ.removeprefix("application/") != "at+jwt":
+        raise InvalidTokenError("not an OAuth access token")
+
+
 def _extract_scopes(claims: dict[str, Any]) -> list[str]:
     raw = claims.get("scope") or claims.get("scp") or claims.get("scopes") or ""
     if isinstance(raw, str):
@@ -99,6 +115,7 @@ def _verify_sync(token: str) -> dict[str, Any]:
     """Blocking JWKS fetch + signature/claims validation. Run off the event
     loop via ``anyio.to_thread``."""
     issuer = clerk_issuer()
+    _require_access_token(token)
     signing_key = _get_jwk_client().get_signing_key_from_jwt(token)
     options: dict[str, Any] = {"require": ["exp"]}
     decode_kwargs: dict[str, Any] = {
@@ -107,10 +124,7 @@ def _verify_sync(token: str) -> dict[str, Any]:
         "options": options,
     }
     if _audience_enforced():
-        expected = os.environ.get("MCP_RESOURCE_URL", "").rstrip("/")
-        if not expected:
-            raise InvalidTokenError("FLIKT_MCP_VERIFY_AUDIENCE is on but MCP_RESOURCE_URL is unset")
-        decode_kwargs["audience"] = expected
+        decode_kwargs["audience"] = _accepted_audiences()
     else:
         options["verify_aud"] = False
     return jwt.decode(token, signing_key.key, **decode_kwargs)
