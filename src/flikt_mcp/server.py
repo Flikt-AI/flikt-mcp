@@ -31,6 +31,7 @@ from mcp.server.fastmcp import FastMCP
 from mcp.types import Icon, ToolAnnotations
 
 from flikt_mcp.client import FliktApiError, FliktClient
+from flikt_mcp.fields import customer_answer, customer_findings
 
 logger = logging.getLogger("flikt_mcp.server")
 
@@ -242,11 +243,13 @@ async def list_conflicts(
     ball_in_court: str | None = None,
     max_results: int = 25,
 ) -> str:
-    """List a project's open coordination conflicts (title, severity,
-    disciplines, location, sheets, description, recommended action, cost
-    impact). Filter by severity ('critical'/'major'/'minor'/'info'),
-    discipline, or ball_in_court role. Returns at most max_results conflicts
-    plus the project-level summary."""
+    """List a project's open findings (type, title, severity, disciplines,
+    location, sheets, description, recommended action, cost impact). 'type'
+    separates conflicts from items to confirm. Filter by severity
+    ('critical'/'high'/'medium'/'low'), discipline, or ball_in_court role.
+    Returns at most max_results findings plus the project-level summary. If
+    results_available is false there is no list to show: tell the user what
+    'notice' says, never that nothing was found."""
     async with _client_for_request() as client:
         data: Any = await client.list_conflicts(
             project_id,
@@ -254,15 +257,15 @@ async def list_conflicts(
             discipline=discipline,
             ball_in_court=ball_in_court,
         )
-    if isinstance(data, dict) and isinstance(data.get("conflicts"), list):
-        total = len(data["conflicts"])
-        if total > max_results:
-            data["conflicts"] = data["conflicts"][:max_results]
-            data["note"] = (
-                f"Showing {max_results} of {total} conflicts (sorted most-severe first). "
-                "Raise max_results or filter by severity/discipline to see the rest."
-            )
-    return json.dumps(data, indent=2)
+    out = customer_findings(data)
+    total = len(out.get("conflicts", []))
+    if total > max_results:
+        out["conflicts"] = out["conflicts"][:max_results]
+        out["note"] = (
+            f"Showing {max_results} of {total} findings. "
+            "Raise max_results or filter by severity/discipline to see the rest."
+        )
+    return json.dumps(out, indent=2)
 
 
 @mcp.tool(
@@ -279,7 +282,7 @@ async def ask_project(project_id: str, question: str) -> str:
     if len(question) > 2000:
         return "Question is too long (max 2000 characters) — please shorten it."
     async with _client_for_request() as client:
-        return json.dumps(await client.ask(project_id, question), indent=2)
+        return json.dumps(customer_answer(await client.ask(project_id, question)), indent=2)
 
 
 @mcp.tool(

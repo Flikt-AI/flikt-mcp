@@ -1,49 +1,49 @@
-# Connect Flikt to Claude (5 minutes, no install)
+# Connect Flikt to Claude
 
-This lets you ask Claude about your Flikt construction-plan reviews directly —
-your projects, detected conflicts, RFIs — using your normal Flikt login. Nothing
-to download or install.
+Ask Claude about your Flikt plan reviews: your projects, the findings, cost
+exposure and RFI wording. You sign in with your normal Flikt login, and there
+is nothing to install.
 
-You'll need: a Flikt account (the same email/password you use at the Flikt portal)
-and Claude (the web app at **claude.ai** or the **Claude Desktop** app).
+You'll need a Flikt account and Claude, either at **claude.ai** or in the
+**Claude desktop app**.
 
-## Steps
+## Set it up
 
-1. Open **claude.ai** (or the **Claude Desktop** app) and go to
-   **Settings → Connectors**.
-2. Click **Add custom connector**.
-3. Fill in:
-   - **Name:** `Flikt AI`
-   - **Remote MCP server URL:** `https://mcp.flikt.ai/mcp`
-4. Click **Advanced settings** and paste this into **OAuth Client ID**:
+1. Open Claude's connectors page: <https://claude.ai/customize/connectors>
+2. Click **Add**, then **Add custom connector**.
+3. Paste this address and click **Continue**:
    ```
-   K3y2QQQdhnaa4Smt
+   https://mcp.flikt.ai/mcp
    ```
-   Leave **OAuth Client Secret** blank — it isn't needed.
-5. Click **Add**.
-6. Back on the Connectors screen, click **Connect** next to Flikt. A Flikt
-   sign-in window opens — log in with your Flikt account and click **Allow**.
-7. Done. In a new chat, try: *"List my Flikt projects"* or
-   *"What are the top coordination risks for <your project name>?"*
+4. Name it **Flikt**. Leave the other settings as they are and click **Add**.
+5. Click **Connect**. Sign in to Flikt and click **Allow**.
+6. Open a new chat and ask: *"List my Flikt projects."*
 
-## What Claude can do once connected
+**On a Claude Team or Enterprise plan?** An Owner adds the connector first,
+under **Organization settings > Connectors**. Then each person clicks
+**Connect** and signs in.
 
-- See **your** projects only (Claude can never see another customer's data).
-- Read detected conflicts and coordination risks, ask questions about a review,
-  and export RFIs.
-- Starting a new review still goes through your normal Flikt plan/billing.
+## What to ask
 
-## Troubleshooting
+- "What are the top risks on [your project]?"
+- "Which findings are waiting on the structural engineer?"
+- "What is the total cost exposure on [your project]?"
+- "Draft the RFI for finding F012."
 
-- **"Couldn't connect" / asks you to sign in repeatedly:** make sure the URL is
-  exactly `https://mcp.flikt.ai/mcp` and the Client ID above is pasted with no
-  extra spaces.
-- **Don't see your projects:** confirm you signed in with the same Flikt account
-  that owns the projects, then click **Connect** again.
-- Still stuck? Email support@flikt.ai.
+Claude sees only the projects in your Flikt account. To download the RFI
+package as a PDF, open the project in Flikt. Starting a new review still runs
+through your normal Flikt plan and billing.
 
----
-*Note: the Client ID above is Flikt's public OAuth client identifier — it is
-shared and non-secret, so it is safe to paste into these instructions. Once
-Flikt is listed in Anthropic's connector directory, this client-ID step goes
-away entirely (users just search "Flikt" and click Connect).*
+## If something goes wrong
+
+- **"Client does not exist":** remove the Flikt connector in Claude, then add
+  it again with the steps above. Reconnecting the old one won't fix it.
+- **Claude can't register or connect:** remove the connector and add it again.
+  This time, under **OAuth client**, choose **Your own OAuth client**, paste
+  the ID below and leave the secret blank. The ID is public and safe to share.
+  ```
+  K3y2QQQdhnaa4Smt
+  ```
+- **You don't see your projects:** sign in with the Flikt account that owns
+  them, then click **Connect** again.
+- **Still stuck?** Email support@flikt.ai.

@@ -42,7 +42,7 @@ spend confirmation, and a decision-ready readout at the end.
 6. **Deliver the readout.** When `complete`:
    - `ask_project` with "what are the top risks" and "what's my total cost
      exposure" for the headline numbers.
-   - `list_conflicts` filtered `severity="critical"` (then `major` if the
+   - `list_conflicts` filtered `severity="critical"` (then `high` if the
      critical list is short) for specifics worth narrating.
    - Summarize: total open conflicts by severity, cost exposure range, the
      3–5 most consequential conflicts (title, location, why it matters,
