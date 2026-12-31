@@ -39,6 +39,8 @@ def _api_detail(resp: httpx.Response) -> str | None:
         detail = resp.json()["detail"]
     except (ValueError, KeyError, TypeError, IndexError):
         return None
+    if isinstance(detail, dict):  # a coded refusal: its message is the readable part
+        detail = detail.get("message")
     if isinstance(detail, list):  # request validation: one entry per problem
         detail = "; ".join(str(item["msg"]) for item in detail if isinstance(item, dict) and item.get("msg"))
     return detail if isinstance(detail, str) and detail.strip() else None

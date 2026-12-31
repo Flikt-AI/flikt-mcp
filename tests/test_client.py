@@ -178,6 +178,14 @@ class TestErrorMapping:
             await self._erroring(409, "Report is not ready").list_projects()
 
     @pytest.mark.asyncio
+    async def test_coded_refusal_shows_only_its_message(self):
+        body = {"detail": {"error": "some_code", "message": "Exports come with the full review."}}
+        c = _client_with(lambda request: httpx.Response(402, json=body))
+        with pytest.raises(FliktApiError) as exc:
+            await c.download_bulk_rfis_pdf("p1")
+        assert str(exc.value) == "Exports come with the full review."
+
+    @pytest.mark.asyncio
     async def test_validation_problems_are_readable(self):
         body = {"detail": [{"loc": ["query", "q"], "msg": "Text is too long", "input": "x"}]}
         c = _client_with(lambda request: httpx.Response(422, json=body))
