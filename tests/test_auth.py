@@ -51,7 +51,7 @@ def _wire(monkeypatch, keypair):
     monkeypatch.setattr(auth, "_get_jwk_client", lambda: _FakeJWKClient())
 
 
-def _mint(priv_pem, **overrides):
+def _mint(priv_pem, typ="at+jwt", **overrides):
     now = int(time.time())
     payload = {
         "iss": ISSUER,
@@ -62,7 +62,7 @@ def _mint(priv_pem, **overrides):
     }
     payload.update(overrides)
     payload = {k: v for k, v in payload.items() if v is not _OMIT}
-    return jwt.encode(payload, priv_pem, algorithm="RS256", headers={"kid": "test"})
+    return jwt.encode(payload, priv_pem, algorithm="RS256", headers={"kid": "test", "typ": typ})
 
 
 _OMIT = object()
@@ -83,6 +83,30 @@ class TestVerify:
     async def test_wrong_issuer_rejected(self, keypair):
         priv, _ = keypair
         assert await auth.ClerkTokenVerifier().verify_token(_mint(priv, iss="https://evil.example")) is None
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("typ", ["JWT", None])
+    async def test_website_session_token_rejected(self, keypair, typ):
+        priv, _ = keypair
+        assert await auth.ClerkTokenVerifier().verify_token(_mint(priv, typ=typ)) is None
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        ("aud", "ok"),
+        [
+            ("https://mcp.test", True),
+            (["https://mcp.test/"], True),
+            ("https://mcp.test/mcp", True),
+            ("https://other.test", False),
+            (None, False),
+        ],
+    )
+    async def test_audience_when_enforced(self, keypair, monkeypatch, aud, ok):
+        priv, _ = keypair
+        monkeypatch.setenv("FLIKT_MCP_VERIFY_AUDIENCE", "true")
+        monkeypatch.setenv("MCP_RESOURCE_URL", "https://mcp.test")
+        token = _mint(priv, aud=aud if aud else _OMIT)
+        assert (await auth.ClerkTokenVerifier().verify_token(token) is not None) is ok
 
     @pytest.mark.asyncio
     async def test_expired_rejected(self, keypair):

@@ -227,9 +227,8 @@ class TestServerTools:
             ann = t.annotations
             assert ann is not None, f"{t.name}: missing annotations"
             assert ann.title, f"{t.name}: missing annotations.title"
-            assert (ann.readOnlyHint is not None) or (ann.destructiveHint is not None), (
-                f"{t.name}: needs readOnlyHint or destructiveHint"
-            )
+            for hint in ("readOnlyHint", "destructiveHint", "openWorldHint"):
+                assert getattr(ann, hint) is not None, f"{t.name}: needs an explicit {hint}"
 
     def test_read_tools_are_read_only(self):
         """The five browse/ask tools must declare readOnlyHint=True; the two
