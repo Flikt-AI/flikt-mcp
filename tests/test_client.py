@@ -149,13 +149,49 @@ class TestErrorMapping:
         assert "boom" not in msg  # raw exception text not leaked
 
     @pytest.mark.asyncio
-    async def test_non_json_error_body_tolerated(self):
-        def handler(request: httpx.Request) -> httpx.Response:
-            return httpx.Response(500, text="<html>gateway</html>")
-
-        c = _client_with(handler)
-        with pytest.raises(FliktApiError, match="500"):
+    @pytest.mark.parametrize(
+        ("status", "response"),
+        [
+            (502, {"text": "<html>gateway 192.0.2.1</html>"}),
+            (500, {"text": "raw 192.0.2.1"}),
+            (503, {"json": ["192.0.2.1"]}),
+            (504, {"json": {"other": "192.0.2.1"}}),
+            (520, {"content": b""}),
+        ],
+    )
+    async def test_outage_gives_a_plain_message_never_the_body(self, status, response):
+        c = _client_with(lambda request: httpx.Response(status, **response))
+        with pytest.raises(FliktApiError) as exc:
             await c.list_projects()
+        assert str(exc.value) == f"Flikt is temporarily unavailable ({status}). Try again in a minute."
+
+    @pytest.mark.asyncio
+    async def test_unreadable_refusal_gives_a_plain_message(self):
+        c = _client_with(lambda request: httpx.Response(403, text="<html>192.0.2.1</html>"))
+        with pytest.raises(FliktApiError) as exc:
+            await c.list_projects()
+        assert str(exc.value) == "Flikt could not complete this request (403)."
+
+    @pytest.mark.asyncio
+    async def test_api_explanation_still_reaches_the_reader(self):
+        with pytest.raises(FliktApiError, match="Report is not ready"):
+            await self._erroring(409, "Report is not ready").list_projects()
+
+    @pytest.mark.asyncio
+    async def test_coded_refusal_shows_only_its_message(self):
+        body = {"detail": {"error": "some_code", "message": "Exports come with the full review."}}
+        c = _client_with(lambda request: httpx.Response(402, json=body))
+        with pytest.raises(FliktApiError) as exc:
+            await c.download_bulk_rfis_pdf("p1")
+        assert str(exc.value) == "Exports come with the full review."
+
+    @pytest.mark.asyncio
+    async def test_validation_problems_are_readable(self):
+        body = {"detail": [{"loc": ["query", "q"], "msg": "Text is too long", "input": "x"}]}
+        c = _client_with(lambda request: httpx.Response(422, json=body))
+        with pytest.raises(FliktApiError) as exc:
+            await c.list_projects()
+        assert str(exc.value) == "Flikt API error (422): Text is too long"
 
 
 class TestServerTools:
