@@ -220,6 +220,73 @@ class TestServerTools:
         assert "Showing 25 of 40" in out["note"]
 
     @pytest.mark.asyncio
+    async def test_list_conflicts_passes_only_listed_fields(self, monkeypatch):
+        from flikt_mcp import server
+
+        class FakeClient:
+            async def list_conflicts(self, project_id, **kw):
+                return {
+                    "project_name": "Test Tower",
+                    "future_top_level": "x",
+                    "conflicts": [
+                        {
+                            "id": "uuid-1",
+                            "source_conflict_id": "F001",
+                            "finding_kind": "coordination_note",
+                            "severity": "high",
+                            "title": "Beam depth",
+                            "discipline_a": "Structural",
+                            "discipline_b": "Structural",
+                            "estimated_cost_impact_low": 0.0,
+                            "source_pages": [
+                                {"sheet_number": "key_S-1_p1", "display_label": "S-1"},
+                                {"sheet_number": "S-1", "display_label": None},
+                                {"sheet_number": "SPEC-p2", "display_label": None},
+                            ],
+                            "spec_section_refs": [{"label": "Calcs p.2", "spec_sheet_number": "SPEC-p2"}],
+                            "title_es": None,
+                            "future_field": "x",
+                        },
+                        {"id": "uuid-2", "severity": "low", "_locked": True, "finding_kind": "future_kind"},
+                    ],
+                    "summary": {"total": 1, "coordination_notes": 1, "future_count": 0},
+                    "filters": {"disciplines": ["Structural"], "future_filter": ["x"]},
+                }
+
+        monkeypatch.setattr(server, "_get_client", lambda: FakeClient())
+        out = json.loads(await server.list_conflicts("p1"))
+        assert out == {
+            "project_name": "Test Tower",
+            "conflicts": [
+                {
+                    "finding_id": "F001",
+                    "type": "To confirm",
+                    "severity": "high",
+                    "title": "Beam depth",
+                    "cost_impact_low": 0.0,
+                    "disciplines": ["Structural"],
+                    "sheets": ["S-1"],
+                    "document_references": ["Calcs p.2"],
+                },
+                {"finding_id": "uuid-2", "type": "Other", "severity": "low", "locked": True},
+            ],
+            "summary": {"conflicts": 1, "to_confirm": 1},
+            "filters": {"disciplines": ["Structural"]},
+        }
+
+    @pytest.mark.asyncio
+    async def test_ask_project_passes_only_listed_fields(self, monkeypatch):
+        from flikt_mcp import server
+
+        class FakeClient:
+            async def ask(self, project_id, question):
+                return {"question": question, "matched": True, "answer": {"n": 1}, "summary": "One.", "future": 1}
+
+        monkeypatch.setattr(server, "_get_client", lambda: FakeClient())
+        out = json.loads(await server.ask_project("p1", "how many?"))
+        assert out == {"question": "how many?", "matched": True, "answer": {"n": 1}, "summary": "One."}
+
+    @pytest.mark.asyncio
     async def test_ask_project_rejects_overlong_question(self):
         """Cap forwarded question length (DoS / prompt-injection forward)."""
         from flikt_mcp import server
