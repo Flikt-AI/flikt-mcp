@@ -35,10 +35,12 @@ services:
       # Belt-and-suspenders: allow the public host (already derived from
       # MCP_RESOURCE_URL) plus the internal service name cloudflared dials.
       FLIKT_MCP_ALLOWED_HOSTS: "mcp.flikt.ai mcp mcp:8080"
+      # Public token a plugin directory asks this address to show. Set in deploy/.env.
+      OPENAI_APPS_CHALLENGE: "${OPENAI_APPS_CHALLENGE:-}"
     restart: unless-stopped
 
   cloudflared:
-    image: cloudflare/cloudflared:latest
+    image: cloudflare/cloudflared:2026.10.3
     command: tunnel --no-autoupdate run
     environment:
       TUNNEL_TOKEN: "${CLOUDFLARED_TUNNEL_TOKEN}"

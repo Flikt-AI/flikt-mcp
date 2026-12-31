@@ -40,3 +40,12 @@ def test_unsigned_request_points_to_the_document(client):
     reply = client.post("/mcp", json={})
     assert reply.status_code == 401
     assert 'resource_metadata="https://mcp.test/.well-known/oauth-protected-resource"' in reply.headers["www-authenticate"]
+
+
+def test_directory_token_is_served_only_when_set(client, monkeypatch):
+    path = "/.well-known/openai-apps-challenge"
+    assert client.get(path).status_code == 404
+    monkeypatch.setenv("OPENAI_APPS_CHALLENGE", " token-123 ")
+    reply = TestClient(server._build_mcp().streamable_http_app(), base_url="https://mcp.test").get(path)
+    assert (reply.status_code, reply.text) == (200, "token-123")
+    assert reply.headers["content-type"].startswith("text/plain")

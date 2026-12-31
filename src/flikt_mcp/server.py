@@ -1,6 +1,6 @@
 """Flikt MCP server — Claude tools over the Flikt.AI customer API.
 
-Two run modes, same seven tools:
+Two run modes. The hosted one leaves out ``save_rfis_pdf``:
 
 * **Local (stdio)** — ``FLIKT_API_TOKEN=flk_… python -m flikt_mcp``. A single
   customer machine token is sent to api.flikt.ai; the backend enforces scopes
@@ -58,6 +58,9 @@ _ICONS = [
     )
 ]
 
+# The API accepts questions up to this length.
+_MAX_QUESTION_CHARS = 300
+
 _REMOTE = os.environ.get("FLIKT_MCP_REMOTE", "").lower() in ("1", "true", "yes")
 
 
@@ -73,7 +76,7 @@ class _RemoteMCP(FastMCP):
     def streamable_http_app(self) -> Starlette:
         from mcp.server.auth.routes import cors_middleware
         from starlette.requests import Request
-        from starlette.responses import JSONResponse, Response
+        from starlette.responses import JSONResponse, PlainTextResponse, Response
         from starlette.routing import Route
 
         from flikt_mcp.auth import clerk_issuer
@@ -101,6 +104,15 @@ class _RemoteMCP(FastMCP):
         well_known = "/.well-known/oauth-protected-resource"
         for address, resource in ((f"{well_known}{path}", root.rstrip("/") + path), (well_known, root)):
             app.router.routes.insert(0, Route(address, serve(resource), methods=["GET", "OPTIONS"]))
+
+        # Proves to a plugin directory that this address is ours. The directory
+        # shows the token at submission; it is public, not a credential.
+        if token := os.environ.get("OPENAI_APPS_CHALLENGE", "").strip():
+
+            async def challenge(request: Request) -> Response:
+                return PlainTextResponse(token)
+
+            app.router.routes.insert(0, Route("/.well-known/openai-apps-challenge", challenge, methods=["GET"]))
         return app
 
 
@@ -254,12 +266,20 @@ def _condense_project(p: dict) -> dict:
         openWorldHint=False,
     )
 )
-async def list_projects() -> str:
-    """List the Flikt projects this token can access, with open-conflict
-    counts by severity and the latest review status per project."""
+async def list_projects(name: str | None = None, max_results: int = 25) -> str:
+    """List the Flikt projects in this account, newest first, with conflict
+    counts by severity and the latest review status. Pass part of a project's
+    name to find it. Returns at most max_results projects and the total."""
     async with _client_for_request() as client:
         projects = await client.list_projects()
-    return json.dumps([_condense_project(p) for p in projects], indent=2)
+    if name and (wanted := name.strip().casefold()):
+        projects = [p for p in projects if wanted in str(p.get("name") or "").casefold()]
+    projects = sorted(projects, key=lambda p: str(p.get("created_at") or ""), reverse=True)
+    shown = projects[: max(1, max_results)]
+    out: dict[str, Any] = {"total": len(projects), "projects": [_condense_project(p) for p in shown]}
+    if len(shown) < len(projects):
+        out["note"] = f"Showing the newest {len(shown)} of {len(projects)}. Pass name to find an older project."
+    return json.dumps(out, indent=2)
 
 
 @mcp.tool(
@@ -297,8 +317,8 @@ async def list_conflicts(
     separates conflicts from items to confirm. Filter by severity
     ('critical'/'high'/'medium'/'low'), discipline, or ball_in_court role.
     Returns at most max_results findings plus the project-level summary. If
-    results_available is false there is no list to show: tell the user what
-    'notice' says, never that nothing was found."""
+    results_available is false, the findings are not available yet and
+    'notice' says why."""
     async with _client_for_request() as client:
         data: Any = await client.list_conflicts(
             project_id,
@@ -308,10 +328,11 @@ async def list_conflicts(
         )
     out = customer_findings(data)
     total = len(out.get("conflicts", []))
-    if total > max_results:
-        out["conflicts"] = out["conflicts"][:max_results]
+    limit = max(1, max_results)
+    if total > limit:
+        out["conflicts"] = out["conflicts"][:limit]
         out["note"] = (
-            f"Showing {max_results} of {total} findings. "
+            f"Showing {limit} of {total} findings. "
             "Raise max_results or filter by severity/discipline to see the rest."
         )
     return json.dumps(out, indent=2)
@@ -329,8 +350,8 @@ async def ask_project(project_id: str, question: str) -> str:
     """Ask a question about a project's review results — total cost exposure,
     counts by severity/discipline, top risks, schedule impact. Answers come
     straight from the project's conflict data."""
-    if len(question) > 2000:
-        return "Question is too long (max 2000 characters) — please shorten it."
+    if len(question) > _MAX_QUESTION_CHARS:
+        return f"Question is too long (max {_MAX_QUESTION_CHARS} characters). Please shorten it."
     async with _client_for_request() as client:
         return json.dumps(customer_answer(await client.ask(project_id, question)), indent=2)
 
@@ -375,19 +396,10 @@ async def save_rfis_pdf(project_id: str, save_path: str | None = None) -> str:
     """Export the project's RFI package — one ready-to-send RFI per open
     conflict — as a PDF.
 
-    On a local desktop install this saves the PDF to ``save_path`` on your
-    machine. Over the hosted Flikt connector, tools can't write to your
-    computer, so this confirms the package is ready and points you to the Flikt
-    portal to download it."""
+    Saves the PDF to ``save_path`` on your machine. It must end in .pdf, and an
+    existing file is never replaced."""
     async with _client_for_request() as client:
         pdf = await client.download_bulk_rfis_pdf(project_id)
-    if _REMOTE:
-        return (
-            f"Your RFI package is ready ({len(pdf):,} bytes). The hosted Flikt "
-            "connector can't save files to your computer — open this project in "
-            "the Flikt portal and use Export RFIs to download the PDF. You can "
-            "keep asking me about the project's conflicts here in the meantime."
-        )
     if not save_path:
         return "To save the RFI package, call this again with a save_path, e.g. ~/Downloads/flikt-rfis.pdf"
     # Contain the write to the user's home tree — a save_path coming from model
@@ -456,6 +468,10 @@ _RUN_SCOPE = "reviews:run"
 _RUN_SCOPE_GATING = os.environ.get("FLIKT_MCP_GATE_RUN_SCOPE", "").lower() in ("1", "true", "yes")
 if _REMOTE:
     from flikt_mcp.auth import SCOPE_RUN as _RUN_SCOPE
+
+    # The hosted server cannot write to the user's computer, so it does not
+    # offer a tool that says it exports a file.
+    mcp.remove_tool("save_rfis_pdf")
 
 
 def main() -> None:
