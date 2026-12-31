@@ -29,7 +29,22 @@ class FliktApiError(Exception):
         super().__init__(message)
 
 
-def _friendly(status_code: int, detail: str) -> str:
+def _api_detail(resp: httpx.Response) -> str | None:
+    """The API's own explanation, or None when the body is not one.
+
+    Only the API's JSON ``detail`` is written for a reader. Anything else (a
+    proxy's HTML page, plain text, an unexpected shape) is never passed on.
+    """
+    try:
+        detail = resp.json()["detail"]
+    except (ValueError, KeyError, TypeError, IndexError):
+        return None
+    if isinstance(detail, list):  # request validation: one entry per problem
+        detail = "; ".join(str(item["msg"]) for item in detail if isinstance(item, dict) and item.get("msg"))
+    return detail if isinstance(detail, str) and detail.strip() else None
+
+
+def _friendly(status_code: int, detail: str | None) -> str:
     if status_code == 401:
         return (
             "The Flikt API token was rejected (invalid, revoked, or not allowed on this "
@@ -38,12 +53,16 @@ def _friendly(status_code: int, detail: str) -> str:
         )
     if status_code == 402:
         # Spend guard — pass the backend's actionable message through.
-        return detail
+        return detail or "This needs a payment or plan change. Open the project in Flikt to continue."
     if status_code == 404:
         return "Not found — check the project id (use list_projects to see what this token can access)."
     if status_code == 429:
         return "Rate limited by the Flikt API — wait a moment and retry."
-    return f"Flikt API error ({status_code}): {detail}"
+    if detail:
+        return f"Flikt API error ({status_code}): {detail}"
+    if status_code >= 500:
+        return f"Flikt is temporarily unavailable ({status_code}). Try again in a minute."
+    return f"Flikt could not complete this request ({status_code})."
 
 
 class FliktClient:
@@ -74,24 +93,7 @@ class FliktClient:
                 0, f"Could not reach the Flikt API ({type(e).__name__}). Check your connection and retry."
             ) from e
         if resp.status_code >= 400:
-            try:
-                detail = resp.json().get("detail", resp.text)
-            # The blind-except suppression below is deliberate. This is the
-            # error path, and its only job is to end in a FliktApiError
-            # carrying something a person can read. The two failures we can name are a non-JSON body
-            # (json.JSONDecodeError, a ValueError) and a JSON body that is not
-            # an object, so .get does not exist (AttributeError) — a 502 HTML
-            # page from a proxy hits the first, a bare JSON array the second.
-            # Narrowing to those two would be accurate today and would turn
-            # any third case into an unhandled exception surfacing mid-
-            # conversation to an agent's user, in exchange for nothing: there
-            # is no recovery here that depends on WHICH parse failed. The
-            # fallback is the raw text, which is always available.
-            except Exception:  # noqa: BLE001 — any unparseable body falls back to text
-                detail = resp.text
-            if not isinstance(detail, str):
-                detail = str(detail)
-            raise FliktApiError(resp.status_code, _friendly(resp.status_code, detail))
+            raise FliktApiError(resp.status_code, _friendly(resp.status_code, _api_detail(resp)))
         if resp.headers.get("content-type", "").startswith("application/pdf"):
             return resp.content
         return resp.json()
