@@ -326,7 +326,7 @@ class TestServerTools:
         """Cap forwarded question length (DoS / prompt-injection forward)."""
         from flikt_mcp import server
 
-        out = await server.ask_project("p1", "x" * 2001)
+        out = await server.ask_project("p1", "x" * 301)
         assert "too long" in out.lower()
 
     @pytest.mark.asyncio
@@ -341,6 +341,36 @@ class TestServerTools:
         monkeypatch.setattr(server, "_get_client", lambda: FakeClient())
         out = await server.save_rfis_pdf("p1", "/etc/cron.d/evil")
         assert "Refusing to write outside" in out
+
+    @pytest.mark.asyncio
+    async def test_list_projects_is_short_newest_first_and_searchable(self, monkeypatch):
+        from flikt_mcp import server
+
+        class FakeClient:
+            async def list_projects(self):
+                return [{"id": str(i), "name": f"Tower {i}", "created_at": f"2026-01-{i:02d}"} for i in range(1, 31)]
+
+        monkeypatch.setattr(server, "_get_client", lambda: FakeClient())
+        out = json.loads(await server.list_projects())
+        assert out["total"] == 30
+        assert len(out["projects"]) == 25
+        assert out["projects"][0]["name"] == "Tower 30"
+        assert "newest 25 of 30" in out["note"]
+        found = json.loads(await server.list_projects(name="tower 1", max_results=50))
+        assert found["total"] == 11
+        assert "note" not in found
+        assert json.loads(await server.list_projects(name="none")) == {"total": 0, "projects": []}
+
+    def test_hosted_server_leaves_out_the_file_export(self):
+        import os
+        import subprocess
+        import sys
+
+        env = {**os.environ, "FLIKT_MCP_REMOTE": "1", "CLERK_ISSUER": "https://login.test"}
+        code = "from flikt_mcp import server; print(*[t.name for t in server.mcp._tool_manager.list_tools()])"
+        names = subprocess.run([sys.executable, "-c", code], env=env, capture_output=True, text=True, check=True)
+        assert "list_projects" in names.stdout
+        assert "save_rfis_pdf" not in names.stdout
 
     @pytest.mark.asyncio
     async def test_save_rfis_pdf_never_replaces_a_file(self, monkeypatch, tmp_path):
